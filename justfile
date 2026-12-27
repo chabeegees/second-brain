@@ -21,3 +21,7 @@ bench *args:
 
 backup:
     uv run second-brain backup
+
+# 브라우저로 내 지식을 본다
+view:
+    uv run second-brain view

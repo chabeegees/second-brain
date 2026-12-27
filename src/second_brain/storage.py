@@ -225,6 +225,13 @@ class Store:
                         f"SELECT j.key FROM items i, json_each(i.props) j WHERE i.hidden=0 AND {seen} "
                         "GROUP BY j.key ORDER BY count(*) DESC LIMIT 30")]}
 
+    def prop_values(self, name: str) -> list[str]:
+        """속성 하나에 쓰인 값들. 내가 보는 화면의 거르개로만 쓴다."""
+        with self.read() as db:
+            return [str(r[0]) for r in db.execute(
+                "SELECT j.value FROM items i, json_each(i.props) j WHERE i.hidden=0 AND j.key=? "
+                "AND j.type='text' GROUP BY j.value ORDER BY count(*) DESC LIMIT 30", (name,))]
+
     def today(self, actor: Actor) -> str:
         """오늘 할 일, 마감, 약속을 한 줄씩."""
         day = self._local_now().date()
@@ -251,7 +258,10 @@ class Store:
             r["priority"] == "high" or (r["due_at"] or "9")[:10] <= today))]
         deadline = [r for r in rows if r["due_at"] and r["due_at"][:10] <= soon]
         promised = [r for r in rows if r["promised_to"]]
-        return "\n".join((line("할 일", doing, lambda r: ""), line("마감", deadline, due),
+        shown = {r["item_n"] for r in (*doing, *deadline, *promised)}
+        rest = len(rows) - len(shown)
+        more = f" (급하지 않은 할 일 {rest}개 더 있음)" if rest else ""
+        return "\n".join((line("할 일", doing, lambda r: "") + more, line("마감", deadline, due),
                           line("약속", promised, lambda r: f" → {r['promised_to']}{due(r)}")))
 
     # ---- 검사 ----

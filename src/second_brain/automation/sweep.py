@@ -24,8 +24,14 @@ from .client import CallFailed, Client, load, settings_file, write_private
 log = logging.getLogger("second_brain.sweep")
 CHUNK, MESSAGE = 60_000, 4_000  # 한 번에 넘기는 글자 수, 말 하나의 최대 글자 수
 CHUNKS_PER_RUN, TRIES = 5, 3
+TOO_SHORT = 40  # 사용자가 한 말이 이보다 짧으면 AI를 부르지 않는다
+FIRST_WAIT, LONGEST_WAIT = 3_600, 24 * 3_600
 
 _TEXTS = {"type": "array", "items": {"type": "string"}}
+
+
+class AskFailed(BrainError):
+    """정리하는 AI를 부르지 못했다. 사용량 한도일 때가 많다."""
 
 
 def _object(**fields: dict) -> dict:
@@ -96,9 +102,9 @@ def ask_claude(prompt: str, model: str) -> dict:
                                   cwd=empty, env=env, check=False)
             answer = json.loads(done.stdout)["structured_output"]
         except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
-            raise BrainError("claude로 정리하지 못했습니다") from None
+            raise AskFailed("claude로 정리하지 못했습니다") from None
     if not isinstance(answer, dict):
-        raise BrainError("claude가 정해진 꼴로 답하지 않았습니다")
+        raise AskFailed("claude가 정해진 꼴로 답하지 않았습니다")
     return answer
 
 
@@ -172,8 +178,9 @@ def sweep_session(path: Path, project: str, state: dict, call: Callable, ask: Ca
                 break
             said.append(text)
             size, end = size + len(text), position
-        if not any(s.startswith("사용자") for s in said):
-            break
+        mine = sum(len(s) - len("사용자: ") for s in said if s.startswith("사용자: "))
+        if not mine or (mine < TOO_SHORT and not state.get("note")):
+            break  # 위치를 옮기지 않으므로 대화가 길어지면 처음부터 함께 정리한다
         open_tasks = [t for status in ("todo", "doing", "waiting")
                       for t in call("list", kind="task", status=status)["items"]]
         note = ask(_prompt(state.get("note"), open_tasks, said))
@@ -191,13 +198,20 @@ def sweep(settings: dict, states: dict, call: Callable, ask: Callable[[str], dic
     for folder in settings["folders"]:
         for path in sorted(transcripts(folder).glob("*.jsonl"), key=lambda p: p.stat().st_mtime):
             info, state = path.stat(), states.setdefault(path.stem, {})
-            if info.st_size == state.get("seen") or now - info.st_mtime < settings["idle_minutes"] * 60:
+            if now < state.get("retry_at", 0) or info.st_size == state.get("seen") or now - info.st_mtime < settings["idle_minutes"] * 60:
                 continue
             try:
                 rounds = sweep_session(path, Path(folder).name, state, call, ask)
                 if rounds < CHUNKS_PER_RUN:
                     state["seen"] = info.st_size
                 done += rounds
+                state.pop("waits", None)
+                state.pop("retry_at", None)
+            except AskFailed as error:  # 실패할수록 오래 쉰다. 다른 세션도 실패할 테니 이번에는 멈춘다
+                state["waits"] = state.get("waits", 0) + 1
+                state["retry_at"] = now + min(FIRST_WAIT * 2 ** (state["waits"] - 1), LONGEST_WAIT)
+                log.error("sweep paused: %s", error)
+                break
             except CallFailed as error:  # 같은 내용으로 끝없이 다시 시도하지 않는다
                 state["tries"] = state.get("tries", 0) + 1
                 log.error("session not saved (try %d): %s", state["tries"], error)

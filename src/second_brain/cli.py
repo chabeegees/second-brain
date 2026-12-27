@@ -17,6 +17,8 @@ def _parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("serve", help="서버를 켠다")
 
+    sub.add_parser("view", help="브라우저로 내 지식을 본다 (읽기 전용)")
+    sub.add_parser("import", help="TSV 파일의 메모를 한 번에 넣는다").add_argument("file", type=Path)
     sub.add_parser("session-start", help="세션을 시작할 때 AI에게 줄 내용 (훅이 부른다)")
     sub.add_parser("sweep", help="조용해진 세션을 정리해 저장한다")
     connect = sub.add_parser("connect", help="맥에서 자동 실행을 켜고 폴더를 Claude Code에 연결한다")
@@ -122,6 +124,12 @@ def _run(a: argparse.Namespace) -> None:
                     print("폐기했습니다")
                 case "revoke-all":
                     print(f"{tokens.revoke_all()}개를 폐기했습니다")
+        case "view":
+            from .viewer import view
+            view(store)
+        case "import":
+            from .importer import import_tsv
+            _show(import_tsv(store, a.file))
         case "backup":
             print(backup.backup(store))
         case "history":

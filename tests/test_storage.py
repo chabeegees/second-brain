@@ -194,7 +194,7 @@ def test_today_is_three_lines(store, ai):
                       ("줄\n바꿈", {"priority": "high"}), ("끝난 일", {"status": "done", "due_at": "2026-12-27"})):
         store.create(ai, "task", title, **kw)
     todo, due, promise = store.today(ME).split("\n")
-    assert todo == "할 일: 지난 일, 문서 검토, 줄 바꿈"
+    assert todo == "할 일: 지난 일, 문서 검토, 줄 바꿈 (급하지 않은 할 일 1개 더 있음)"
     assert due == "마감: 지난 일 (2026-12-20, 지남), 문서 검토 (2026-12-27)"
     assert promise == "약속: 문서 검토 → 팀원 (2026-12-27)"
 
