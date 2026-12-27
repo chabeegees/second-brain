@@ -16,11 +16,11 @@ def page(store, actor, title="회의실 예약", **kw):
 def test_create_edit_read(store, ai):
     p = page(store, ai, body="첫째 주", type="일정", props={"장소": "본관"}, keywords=["미팅룸"])
     store.update(ai, p["id"], 1, body="둘째 주", props={"시간": 7})
-    got = store.get(p["id"])
+    got = store.get(ME, p["id"])
     assert (got["body"], got["version"], got["origin"], got["created_by"]) == ("둘째 주", 2, "ai", "claude")
     assert got["props"] == {"장소": "본관", "시간": 7}
     store.update(ai, p["id"], 2, props={"장소": None})
-    assert store.get(p["id"])["props"] == {"시간": 7}
+    assert store.get(ME, p["id"])["props"] == {"시간": 7}
 
 
 def test_stale_version_does_not_overwrite(store, ai, ai2):
@@ -28,7 +28,7 @@ def test_stale_version_does_not_overwrite(store, ai, ai2):
     store.update(ai, p["id"], 1, body="A가 고침")
     with pytest.raises(Conflict):
         store.update(ai2, p["id"], 1, body="B가 덮어씀")
-    assert store.get(p["id"])["body"] == "A가 고침"
+    assert store.get(ME, p["id"])["body"] == "A가 고침"
 
 
 def test_simultaneous_edits_only_one_wins(store, ai, ai2):
@@ -43,21 +43,21 @@ def test_simultaneous_edits_only_one_wins(store, ai, ai2):
             return "conflict"
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(edit, (ai, ai2))) == ["conflict", "saved"]
-    assert store.get(p["id"])["version"] == 2
+    assert store.get(ME, p["id"])["version"] == 2
 
 
 def test_simultaneous_appends_keep_everything(store, ai):
     p = page(store, ai)
     with ThreadPoolExecutor(8) as pool:
         list(pool.map(lambda i: store.append_page(ai, p["id"], f"줄{i}."), range(20)))
-    body = store.get(p["id"])["body"]
+    body = store.get(ME, p["id"])["body"]
     assert all(f"줄{i}." in body for i in range(20))
 
 
 def test_failed_write_leaves_nothing(store, ai):
     with pytest.raises(NotFound):
         page(store, ai, title="유령", links=[{"to": "p_none", "relation": "관련"}])
-    assert store.search("유령") == [] and store.history() == []
+    assert store.search(ME, "유령") == [] and store.history() == []
 
 
 def test_source_ref_is_saved_once(store, ai):
@@ -93,7 +93,7 @@ def test_protected_page_needs_approval(store, ai):
     p = page(store, ME, title="판단 기준", body="원래")
     store.set_protected(p["id"], True)
     result = store.update(ai, p["id"], 2, body="바꿈")
-    assert result["status"] == "proposed" and store.get(p["id"])["body"] == "원래"
+    assert result["status"] == "proposed" and store.get(ME, p["id"])["body"] == "원래"
     assert store.append_page(ai, p["id"], "추가")["status"] == "proposed"
     with pytest.raises(Denied):
         page(store, ai, title="새 기준", supersedes=p["id"])
@@ -103,7 +103,7 @@ def test_protected_page_needs_approval(store, ai):
         with pytest.raises(Denied):
             call()
     store.decide(result["proposal_id"], True)
-    assert store.get(p["id"])["body"] == "바꿈"
+    assert store.get(ME, p["id"])["body"] == "바꿈"
     with pytest.raises(Conflict):  # 남은 제안은 옛 버전을 보고 쓴 것
         store.decide(result["proposal_id"] + 1, True)
     store.decide(result["proposal_id"] + 1, False)
@@ -115,12 +115,12 @@ def test_undo_restores_and_is_recorded(store, ai):
     store.update(ai, p["id"], 1, title="엉뚱한 제목", body="망침", props={"a": None})
     change = store.history(p["id"])[0]
     store.undo(change["id"])
-    got = store.get(p["id"])
+    got = store.get(ME, p["id"])
     assert (got["title"], got["body"], got["props"], got["version"]) == ("원래 제목", "원래", {"a": 1}, 3)
     assert store.history(p["id"])[0]["action"] == "undo"
-    assert store.search("엉뚱한") == [] and store.search("원래")
+    assert store.search(ME, "엉뚱한") == [] and store.search(ME, "원래")
     store.undo(store.history(p["id"])[-1]["id"])
-    assert store.get(p["id"])["hidden"]
+    assert store.get(ME, p["id"])["hidden"]
 
 
 def test_history_cannot_be_changed(store, ai):
@@ -134,7 +134,7 @@ def test_history_cannot_be_changed(store, ai):
 def test_hidden_items_disappear(store, ai):
     p = page(store, ai)
     store.update(ai, p["id"], 1, hidden=True)
-    assert store.search("회의실") == [] and store.list()["total"] == 0
+    assert store.search(ME, "회의실") == [] and store.list(ME)["total"] == 0
 
 
 @pytest.mark.parametrize("text", [
@@ -173,7 +173,7 @@ def test_read_only_actor_cannot_write(store, ai):
 def test_tree_links_and_cycles(store, ai):
     top = page(store, ai, title="업무")
     child = page(store, ai, title="프로젝트", parent=top["id"], links=[{"to": top["id"], "relation": "근거"}])
-    got = store.get(top["id"])
+    got = store.get(ME, top["id"])
     assert got["children"][0]["id"] == child["id"] and got["linked_from"][0]["relation"] == "근거"
     with pytest.raises(Invalid):
         store.update(ai, top["id"], 1, parent=child["id"])
@@ -183,7 +183,7 @@ def test_list_filters_by_props(store, ai):
     page(store, ai, title="A식당", type="방문", props={"분류": "한식", "평점": 4})
     page(store, ai, title="B식당", type="방문", props={"분류": ["한식", "분식"]})
     page(store, ai, title="C식당", type="방문", props={"분류": "양식"})
-    found = store.list(type="방문", props={"분류": "한식"})
+    found = store.list(ME, type="방문", props={"분류": "한식"})
     assert {x["title"] for x in found["items"]} == {"A식당", "B식당"}
     assert found["known_types"] == ["방문"] and set(found["known_props"]) == {"분류", "평점"}
 
@@ -193,7 +193,7 @@ def test_today_is_three_lines(store, ai):
                       ("지난 일", {"due_at": "2026-12-20"}), ("먼 일", {"due_at": "2027-03-01"}),
                       ("줄\n바꿈", {"priority": "high"}), ("끝난 일", {"status": "done", "due_at": "2026-12-27"})):
         store.create(ai, "task", title, **kw)
-    todo, due, promise = store.today().split("\n")
+    todo, due, promise = store.today(ME).split("\n")
     assert todo == "할 일: 지난 일, 문서 검토, 줄 바꿈"
     assert due == "마감: 지난 일 (2026-12-20, 지남), 문서 검토 (2026-12-27)"
     assert promise == "약속: 문서 검토 → 팀원 (2026-12-27)"
@@ -209,22 +209,22 @@ def test_due_is_kept_in_local_time(store, ai):
 @pytest.mark.parametrize("query", ['" OR 1=1 --', "title:회의실 NEAR(", "*", "'; DROP TABLE items;", "", "🙂"])
 def test_query_symbols_are_plain_text(store, ai, query):
     page(store, ai)
-    store.search(query)
-    assert store.list()["total"] == 1
+    store.search(ME, query)
+    assert store.list(ME)["total"] == 1
 
 
 def test_reopen_reindex_and_wal(store, ai, settings, clock):
     page(store, ai)
     again = Store(settings, clock)
     with again.write() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         db.execute("DELETE FROM fts")
-    assert again.search("회의실") == []
-    assert again.reindex() == 1 and len(again.search("회의실")) == 1
+    assert again.search(ME, "회의실") == []
+    assert again.reindex() == 1 and len(again.search(ME, "회의실")) == 1
 
 
 def test_limits_come_from_settings(tmp_path):
     small = Store(Settings(data_dir=tmp_path, limits=Limits(query=5)))
     with pytest.raises(Invalid):
-        small.search("여섯글자넘음")
+        small.search(ME, "여섯글자넘음")

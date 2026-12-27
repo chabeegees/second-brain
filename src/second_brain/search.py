@@ -24,8 +24,8 @@ def index(db: sqlite3.Connection, n: int, item: dict) -> None:
 
 
 def by_letters(db: sqlite3.Connection, query: str, settings: Settings, groups: Iterable[set[str]],
-               limit: int) -> list[int]:
-    """숨긴 항목을 빼고, 맞는 순서대로 내부 번호를 돌려준다."""
+               visible: str, limit: int) -> list[int]:
+    """숨긴 항목과 visible 조건에 안 맞는 항목을 빼고, 맞는 순서대로 내부 번호를 돌려준다."""
     words = list(dict.fromkeys(pieces(query)))
     english = [w for w in words if w.isascii() and w.isalpha()]
     # pieces()가 글자와 숫자만 남기므로 FTS 문법 기호가 들어갈 수 없다
@@ -43,7 +43,7 @@ def by_letters(db: sqlite3.Connection, query: str, settings: Settings, groups: I
             continue
         for n, rank in db.execute(
                 f"SELECT {table}.rowid, bm25({table},{columns}) AS rank FROM {table} "
-                f"JOIN items ON items.n={table}.rowid WHERE {table} MATCH ? AND items.hidden=0 "
+                f"JOIN items i ON i.n={table}.rowid WHERE {table} MATCH ? AND i.hidden=0 AND {visible} "
                 "ORDER BY rank LIMIT ?", (" OR ".join(parts), _CANDIDATES)):
             score[n] -= weight * rank  # bm25는 잘 맞을수록 작은 음수다
     return sorted(score, key=lambda n: (-score[n], n))[:limit]

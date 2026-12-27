@@ -10,6 +10,7 @@ from starlette.testclient import TestClient
 
 from second_brain.auth import Tokens
 from second_brain.config import Limits
+from second_brain.models import ME
 from second_brain.server import build_app
 from second_brain.storage import Store
 
@@ -89,7 +90,7 @@ def test_out_of_scope_calls_are_refused(api):
     assert not api.call(reader, "create", kind="page", title="몰래")[0]
     assert not api.call(capture, "list")[0]
     assert not api.call(capture, "create", kind="page", title="몰래")[0]
-    assert api.store.list()["total"] == 0
+    assert api.store.list(ME)["total"] == 0
 
 
 def test_two_apps_share_one_memory(api):
@@ -125,7 +126,7 @@ def test_ai_cannot_touch_protection(api):
     api.store.set_protected(made["id"], True)
     assert api.ok(t, "update", id=made["id"], version=2, body="악성")["status"] == "proposed"
     assert not api.call(t, "update", id=made["id"], version=2, protected=False)[0]
-    assert api.store.get(made["id"])["body"] == "원래"
+    assert api.store.get(ME, made["id"])["body"] == "원래"
 
 
 def test_rate_limit_is_per_token(make_api):

@@ -17,13 +17,14 @@ class Actor:
     token_id: str | None
     can_write: bool = False
     force_external: bool = False
+    can_read_sensitive: bool = False
 
     @property
     def is_me(self) -> bool:
         return self.token_id is None
 
 
-ME = Actor(token_id=None, can_write=True)
+ME = Actor(token_id=None, can_write=True, can_read_sensitive=True)
 
 
 class BrainError(Exception):

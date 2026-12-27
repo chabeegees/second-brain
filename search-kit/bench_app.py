@@ -41,7 +41,7 @@ def grade(store, ids, queries):
         want = set(filter(None, (q["answers"] or "").split(",")))
         if not want:
             continue
-        got = [ids[r["id"]] for r in store.search(q["query"], 5)]
+        got = [ids[r["id"]] for r in store.search(ME, q["query"], 5)]
         hit = bool(want & set(got))
         kinds[q["type"]].append(hit)
         first.append(bool(got) and got[0] in want)

@@ -27,6 +27,7 @@ AI 앱 → /mcp → 토큰 확인 → MCP 도구 → 저장/검색 → SQLite �
 - 모든 쓰기는 함수 하나를 지나고 원문, 색인, 변경 기록이 한 트랜잭션에 저장됩니다.
 - 수정할 때 버전을 확인해서 다른 AI가 쓴 내용을 덮어쓰지 않습니다.
 - 페이지 종류, 속성, 연결 이름은 DB를 고치지 않고 자유롭게 추가합니다.
+- 민감 표시를 한 메모는 허용한 기기만 볼 수 있고, 하위 항목까지 적용됩니다. 다른 기기에는 있다는 사실도 보이지 않습니다.
 - 메모마다 출처(나, AI, 외부)가 붙고, 섞이면 가장 조심해야 할 출처를 표시합니다.
 
 ## 시작하기
@@ -53,6 +54,9 @@ uv run second-brain token revoke <id>
 uv run second-brain history [항목 id]
 uv run second-brain undo <변경 번호>
 uv run second-brain protect <항목 id>        # AI는 제안만 할 수 있게 됩니다
+uv run second-brain sensitive <항목 id>      # 허용한 기기만 봅니다. AI도 표시할 수 있지만 풀지는 못합니다
+uv run second-brain unsensitive <항목 id>
+uv run second-brain token sensitive <토큰 id> on   # 이 기기에 민감 읽기를 허용
 uv run second-brain proposals
 uv run second-brain approve <제안 번호>
 uv run second-brain term list                # AI가 제안한 같은 뜻의 말

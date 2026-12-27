@@ -10,6 +10,7 @@ import pytest
 from second_brain import backup
 from second_brain.auth import Tokens
 from second_brain.backup import BackupError
+from second_brain.models import ME, Actor
 from second_brain.storage import Store
 
 pytestmark = pytest.mark.skipif(not shutil.which("age"), reason="age가 없음")
@@ -31,7 +32,6 @@ def sealed(settings, clock, key):
     store = Store(replace(settings, age_recipient=key[1]), clock)
     _, token = Tokens(store).issue("폰", "write")
     actor_id = Tokens(store).list()[0]["id"]
-    from second_brain.models import Actor
     ai = Actor(actor_id, can_write=True)
     a = store.create(ai, "page", "회의실", body="본관", props={"요일": "목"})["item"]
     store.create(ai, "task", "초안", links=[{"to": a["id"], "relation": "관련"}], due_at="2026-12-30")
@@ -54,7 +54,7 @@ def test_restore_gives_the_same_content(sealed, key, tmp_path, settings):
     restored = Store(empty)
     assert dump(restored) == dump(store)
     assert result == {"items": 2, "changes": 3, "usable_tokens": 0}
-    assert restored.search("회의실")[0]["title"] == "회의실"
+    assert restored.search(ME, "회의실")[0]["title"] == "회의실"
     assert Tokens(restored).check(token) is None
     assert Tokens(restored).check(Tokens(restored).issue("새 폰", "read")[1])
 

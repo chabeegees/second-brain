@@ -20,13 +20,14 @@ CREATE TABLE items(
   props TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(props)),
   origin TEXT NOT NULL CHECK(origin IN ('me','ai','external')),
   created_by TEXT REFERENCES tokens(id),
-  source_ref TEXT UNIQUE,
+  source_ref TEXT,
   version INTEGER NOT NULL,
   hidden INTEGER NOT NULL DEFAULT 0,
   protected INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE INDEX items_source_ref ON items(source_ref);
 CREATE INDEX items_parent ON items(parent_n);
 CREATE INDEX items_updated ON items(updated_at);
 

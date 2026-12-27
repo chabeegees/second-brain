@@ -23,7 +23,11 @@ def _parser() -> argparse.ArgumentParser:
     new.add_argument("--scope", choices=SCOPES, default="read")
     new.add_argument("--days", type=int, default=90)
     new.add_argument("--external", action="store_true", help="이 토큰이 쓴 글은 모두 외부 출처로 표시한다")
+    new.add_argument("--sensitive", action="store_true", help="민감한 메모도 읽게 한다")
     token.add_parser("list")
+    allow = token.add_parser("sensitive", help="민감한 메모 읽기를 켜고 끈다")
+    allow.add_argument("id")
+    allow.add_argument("state", choices=("on", "off"))
     token.add_parser("revoke").add_argument("id")
     token.add_parser("revoke-all")
 
@@ -40,6 +44,7 @@ def _parser() -> argparse.ArgumentParser:
     for name in ("approve", "reject"):
         sub.add_parser(name).add_argument("proposal", type=int)
     for name, text in (("protect", "AI가 못 고치게 한다"), ("unprotect", "보호를 푼다"),
+                       ("sensitive", "허용한 기기만 보게 한다"), ("unsensitive", "민감 표시를 푼다"),
                        ("mark-mine", "내가 확인했다고 표시한다")):
         sub.add_parser(name, help=text).add_argument("id")
     term = sub.add_parser("term", help="같은 뜻으로 찾을 말").add_subparsers(dest="term_command", required=True)
@@ -73,11 +78,18 @@ def _run(a: argparse.Namespace) -> None:
             tokens = Tokens(store)
             match a.token_command:
                 case "create":
-                    token_id, token = tokens.issue(a.name, a.scope, a.days, a.external)
+                    if a.sensitive:
+                        _confirm("이 기기의 AI가 민감한 메모를 읽게 됩니다. 허용할까요?")
+                    token_id, token = tokens.issue(a.name, a.scope, a.days, a.external, a.sensitive)
                     print(f"id: {token_id}\n아래 토큰은 다시 볼 수 없습니다.", file=sys.stderr)
                     print(token)
                 case "list":
                     _show(tokens.list())
+                case "sensitive":
+                    if a.state == "on":
+                        _confirm("이 기기의 AI가 민감한 메모를 읽게 됩니다. 허용할까요?")
+                    tokens.allow_sensitive(a.id, a.state == "on")
+                    print("바꿨습니다")
                 case "revoke":
                     tokens.revoke(a.id)
                     print("폐기했습니다")
@@ -107,6 +119,13 @@ def _run(a: argparse.Namespace) -> None:
             _confirm("AI가 이 페이지를 고칠 수 있게 됩니다. 풀까요?")
             store.set_protected(a.id, False)
             print("보호를 풀었습니다")
+        case "sensitive":
+            store.set_sensitive(a.id, True)
+            print("민감 표시를 했습니다")
+        case "unsensitive":
+            _confirm("모든 기기가 이 항목을 볼 수 있게 됩니다. 풀까요?")
+            store.set_sensitive(a.id, False)
+            print("민감 표시를 풀었습니다")
         case "mark-mine":
             _confirm("내용을 직접 확인했나요?")
             store.mark_mine(a.id)

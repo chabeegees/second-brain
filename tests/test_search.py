@@ -21,7 +21,7 @@ def add(store, title, **kw):
 
 
 def titles(store, query):
-    return [r["title"] for r in store.search(query)]
+    return [r["title"] for r in store.search(ME, query)]
 
 
 @pytest.mark.parametrize(("query", "answer"), [
@@ -54,7 +54,7 @@ def test_symbol_names_are_kept_apart(store):
         add(store, name)
     for query in ("C++", "c#", ".net", "C"):
         assert titles(store, query)[0].lower().startswith(query.lower())
-        assert len(store.search(query)) == 1
+        assert len(store.search(ME, query)) == 1
     assert pieces("ASP.NET") == ["asp", "dotnet"] and "dotnet" not in pieces("example.net")
 
 
@@ -106,7 +106,7 @@ def test_stage_one_database_is_upgraded(settings):
     db.close()
     store = Store(settings)
     for query in ("C++", "deploying", "배포"):
-        assert [r["id"] for r in store.search(query)] == ["p_old"]
+        assert [r["id"] for r in store.search(ME, query)] == ["p_old"]
     with store.read() as db:
         assert db.execute("SELECT value FROM meta").fetchone()[0] == str(search.INDEX_VERSION)
         assert json.loads(db.execute("SELECT keywords FROM items").fetchone()[0]) == []

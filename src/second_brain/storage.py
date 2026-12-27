@@ -15,11 +15,11 @@ from .config import Settings
 from .models import KINDS, ME, ORIGINS, PRIORITIES, STATUSES, Actor, Conflict, Denied, Invalid, NotFound
 from .text import normalize, pieces
 
-COMMON = {"title", "keywords", "parent", "props", "links", "hidden"}
+COMMON = {"title", "keywords", "parent", "props", "links", "hidden", "sensitive"}
 ONLY = {"page": {"type", "summary", "body", "supersedes"},
         "task": {"status", "priority", "due_at", "promised_to"}}
 # 글이 아니라 상태만 바꾸는 칸. 바뀌어도 출처 표시는 그대로 둔다
-STATE_ONLY = {"status", "priority", "due_at", "hidden"}
+STATE_ONLY = {"status", "priority", "due_at", "hidden", "sensitive"}
 
 _SECRETS = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY|AGE-SECRET-KEY-1|\bgh[pousr]_\w{20}|\bgithub_pat_\w{20}|\bglpat-[\w-]{16}"
@@ -103,8 +103,14 @@ class Store:
 
     # ---- 읽기 ----
 
-    def _n(self, db: sqlite3.Connection, item_id: str) -> int:
-        row = db.execute("SELECT n FROM items WHERE id=?", (item_id,)).fetchone()
+    @staticmethod
+    def _visible(actor: Actor) -> str:
+        """items를 i라고 부르는 SQL에 붙일 조건. 읽는 길은 모두 이 조건을 거친다."""
+        return "1" if actor.can_read_sensitive else "i.n NOT IN (SELECT n FROM sensitive_items)"
+
+    def _n(self, db: sqlite3.Connection, item_id: str, actor: Actor = ME) -> int:
+        """볼 수 없는 항목은 없는 항목과 똑같이 답한다."""
+        row = db.execute(f"SELECT i.n FROM items i WHERE i.id=? AND {self._visible(actor)}", (item_id,)).fetchone()
         if not row:
             raise NotFound("그런 id의 항목이 없습니다")
         return row["n"]
@@ -116,7 +122,8 @@ class Store:
         item = {k: r[k] for k in ("id", "kind", "title", "parent", "origin", "created_by", "source_ref",
                                   "version", "created_at", "updated_at")}
         item |= {"keywords": json.loads(r["keywords"]), "props": json.loads(r["props"]),
-                 "hidden": bool(r["hidden"]), "protected": bool(r["protected"])}
+                 "hidden": bool(r["hidden"]), "protected": bool(r["protected"]),
+                 "sensitive": bool(r["sensitive"])}
         if item["kind"] == "page":
             detail = db.execute("SELECT p.type, p.summary, p.body, old.id AS supersedes FROM pages p "
                                 "LEFT JOIN items old ON old.n=p.supersedes_n WHERE p.item_n=?", (n,))
@@ -128,17 +135,33 @@ class Store:
             "ORDER BY i.id, l.relation", (n,))]
         return item
 
-    def get(self, item_id: str) -> dict:
+    @staticmethod
+    def _is_sensitive(db: sqlite3.Connection, n: int | None) -> bool:
+        return bool(db.execute("SELECT 1 FROM sensitive_items WHERE n=?", (n,)).fetchone())
+
+    def _links_seen(self, db: sqlite3.Connection, n: int, actor: Actor) -> list[dict]:
+        return [dict(r) for r in db.execute(
+            "SELECT i.id AS \"to\", l.relation FROM links l JOIN items i ON i.n=l.to_n "
+            f"WHERE l.from_n=? AND {self._visible(actor)} ORDER BY i.id, l.relation", (n,))]
+
+    def get(self, actor: Actor, item_id: str) -> dict:
+        seen = self._visible(actor)
         with self.read() as db:
-            n = self._n(db, item_id)
+            n = self._n(db, item_id, actor)
             item = self._load(db, n)
+            item["sensitive"] = self._is_sensitive(db, n)
+            item["links"] = self._links_seen(db, n, actor)
+            if item.get("supersedes") and not db.execute(
+                    f"SELECT 1 FROM items i WHERE i.id=? AND {seen}", (item["supersedes"],)).fetchone():
+                item["supersedes"] = None
             item["linked_from"] = [dict(r) for r in db.execute(
                 "SELECT i.id AS \"from\", l.relation FROM links l JOIN items i ON i.n=l.from_n "
-                "WHERE l.to_n=? AND i.hidden=0 LIMIT 50", (n,))]
+                f"WHERE l.to_n=? AND i.hidden=0 AND {seen} LIMIT 50", (n,))]
             item["children"] = [dict(r) for r in db.execute(
-                "SELECT id, title FROM items WHERE parent_n=? AND hidden=0 ORDER BY updated_at DESC LIMIT 50", (n,))]
+                f"SELECT i.id, i.title FROM items i WHERE i.parent_n=? AND i.hidden=0 AND {seen} "
+                "ORDER BY i.updated_at DESC LIMIT 50", (n,))]
             newer = db.execute("SELECT i.id FROM pages p JOIN items i ON i.n=p.item_n "
-                               "WHERE p.supersedes_n=? AND i.hidden=0", (n,)).fetchone()
+                               f"WHERE p.supersedes_n=? AND i.hidden=0 AND {seen}", (n,)).fetchone()
             item["superseded_by"] = newer["id"] if newer else None
             return item
 
@@ -147,6 +170,8 @@ class Store:
         keep = ("id", "kind", "title", "type", "summary", "status", "priority", "due_at", "promised_to",
                 "props", "origin", "version", "updated_at")
         out = {k: item[k] for k in keep if item.get(k) not in (None, "", {})}
+        if self._is_sensitive(db, n):
+            out["sensitive"] = True
         if item.get("body"):
             out["excerpt"] = item["body"][:200]
         return out
@@ -154,20 +179,22 @@ class Store:
     def _limit(self, limit: int) -> int:
         return max(1, min(limit, self.limits.results))
 
-    def _find(self, db: sqlite3.Connection, query: str, limit: int) -> list[int]:
+    def _find(self, db: sqlite3.Connection, actor: Actor, query: str, limit: int) -> list[int]:
         mine = [json.loads(r["words"]) for r in db.execute("SELECT words FROM terms WHERE status='approved'")]
-        return search.by_letters(db, query, self.settings, terms.merge([*terms.builtin(), *mine]), limit)
+        return search.by_letters(db, query, self.settings, terms.merge([*terms.builtin(), *mine]),
+                                 self._visible(actor), limit)
 
-    def search(self, query: str, limit: int = 5) -> list[dict]:
+    def search(self, actor: Actor, query: str, limit: int = 5) -> list[dict]:
         if len(query) > self.limits.query:
             raise Invalid(f"질문은 {self.limits.query}자까지입니다")
         with self.read() as db:
-            found = self._find(db, query, self._limit(limit))
+            found = self._find(db, actor, query, self._limit(limit))
             return [self._brief(db, n) for n in found]
 
-    def list(self, kind: str | None = None, type: str | None = None, status: str | None = None,
-             parent: str | None = None, props: dict | None = None, limit: int = 20, offset: int = 0) -> dict:
-        where, args = ["i.hidden=0"], []
+    def list(self, actor: Actor, kind: str | None = None, type: str | None = None,
+             status: str | None = None, parent: str | None = None, props: dict | None = None, limit: int = 20, offset: int = 0) -> dict:
+        seen = self._visible(actor)
+        where, args = ["i.hidden=0", seen], []
         for column, value in (("i.kind", kind), ("p.type", type), ("t.status", status)):
             if value is not None:
                 where.append(f"{column}=?")
@@ -175,7 +202,7 @@ class Store:
         with self.read() as db:
             if parent is not None:
                 where.append("i.parent_n=?")
-                args.append(self._n(db, parent))
+                args.append(self._n(db, parent, actor))
             if len(props or {}) > self.limits.props:
                 raise Invalid("속성 조건이 너무 많습니다")
             for key, value in (props or {}).items():
@@ -191,20 +218,21 @@ class Store:
                               (*args, self._limit(limit), max(0, offset))).fetchall()
             return {"total": total, "items": [self._brief(db, r["n"]) for r in rows],
                     "known_types": [r[0] for r in db.execute(
-                        "SELECT p.type FROM pages p JOIN items i ON i.n=p.item_n WHERE i.hidden=0 AND p.type<>'' "
+                        "SELECT p.type FROM pages p JOIN items i ON i.n=p.item_n "
+                        f"WHERE i.hidden=0 AND {seen} AND p.type<>'' "
                         "GROUP BY p.type ORDER BY count(*) DESC LIMIT 30")],
                     "known_props": [r[0] for r in db.execute(
-                        "SELECT j.key FROM items i, json_each(i.props) j WHERE i.hidden=0 "
+                        f"SELECT j.key FROM items i, json_each(i.props) j WHERE i.hidden=0 AND {seen} "
                         "GROUP BY j.key ORDER BY count(*) DESC LIMIT 30")]}
 
-    def today(self) -> str:
+    def today(self, actor: Actor) -> str:
         """오늘 할 일, 마감, 약속을 한 줄씩."""
         day = self._local_now().date()
         today, soon = day.isoformat(), (day + timedelta(days=7)).isoformat()
         with self.read() as db:
             rows = db.execute(
                 "SELECT i.title, i.origin, t.* FROM tasks t JOIN items i ON i.n=t.item_n "
-                "WHERE i.hidden=0 AND t.status IN ('todo','doing','waiting') "
+                f"WHERE i.hidden=0 AND {self._visible(actor)} AND t.status IN ('todo','doing','waiting') "
                 "ORDER BY t.due_at IS NULL, t.due_at, t.priority<>'high', i.n").fetchall()
 
         def line(label: str, picked: list, note: Callable[[sqlite3.Row], str]) -> str:
@@ -268,6 +296,9 @@ class Store:
         for name, allowed in (("status", STATUSES), ("priority", PRIORITIES)):
             if name in out and out[name] not in allowed:
                 raise Invalid(f"{name}은 {', '.join(allowed)} 중 하나입니다")
+        for name in ("hidden", "sensitive"):
+            if name in out and not isinstance(out[name], bool):
+                raise Invalid(f"{name}은 참이나 거짓입니다")
         for name in ("parent", "supersedes"):
             if name in out:
                 out[name] = out[name] or None
@@ -324,7 +355,8 @@ class Store:
         parent_n = self._n(db, after["parent"]) if after["parent"] else None
         row = {"title": after["title"], "keywords": _dump(after["keywords"]), "parent_n": parent_n,
                "props": _dump(after["props"]), "origin": after["origin"], "version": after["version"],
-               "hidden": after["hidden"], "protected": after["protected"], "updated_at": after["updated_at"]}
+               "hidden": after["hidden"], "protected": after["protected"], "sensitive": after["sensitive"],
+               "updated_at": after["updated_at"]}
         if before:
             n = self._n(db, before["id"])
             self._refuse_cycle(db, n, parent_n)
@@ -358,9 +390,13 @@ class Store:
                 raise Invalid("자기 자신이나 하위 항목 아래로 옮길 수 없습니다")
             parent_n = db.execute("SELECT parent_n FROM items WHERE n=?", (parent_n,)).fetchone()[0]
 
-    def _refuse_superseding_protected(self, db: sqlite3.Connection, actor: Actor, fields: dict) -> None:
-        if not actor.is_me and fields.get("supersedes") and self._load(
-                db, self._n(db, fields["supersedes"]))["protected"]:
+    def _check_targets(self, db: sqlite3.Connection, actor: Actor, fields: dict) -> None:
+        """가리키는 항목이 부른 쪽에 보이는지 본다. 안 보이면 없는 id와 같은 오류가 난다."""
+        for item_id in (fields.get("parent"), *(x["to"] for x in fields.get("links", []))):
+            if item_id:
+                self._n(db, item_id, actor)
+        if fields.get("supersedes") and self._load(db, self._n(db, fields["supersedes"], actor))[
+                "protected"] and not actor.is_me:
             raise Denied("보호된 페이지는 새 메모로 밀어낼 수 없습니다. update로 제안을 남겨 주세요")
 
     def create(self, actor: Actor, kind: str, title: str, origin: str = "", source_ref: str | None = None,
@@ -376,19 +412,23 @@ class Store:
             if len(source_ref) > 200:
                 raise Invalid("source_ref는 200자까지입니다")
             self._refuse_secrets(source_ref)
-        blank = {"keywords": [], "parent": None, "props": {}, "links": [], "hidden": False, "protected": False}
+        blank = {"keywords": [], "parent": None, "props": {}, "links": [], "hidden": False, "protected": False,
+                 "sensitive": False}
         blank |= ({"type": "", "summary": "", "body": "", "supersedes": None} if kind == "page" else
                   {"status": "todo", "priority": "normal", "due_at": None, "promised_to": ""})
         with self.write() as db:
-            if source_ref and (row := db.execute("SELECT n FROM items WHERE source_ref=?", (source_ref,)).fetchone()):
+            # 안 보이는 항목과 겹치면 겹쳤다고 알리지 않는다. 자기가 만든 것은 이미 아니까 예외다
+            if source_ref and (row := db.execute(
+                    f"SELECT i.n FROM items i WHERE i.source_ref=? AND (i.created_by IS ? OR {self._visible(actor)}) "
+                    "ORDER BY i.n", (source_ref, actor.token_id)).fetchone()):
                 return {"created": False, "item": self._load(db, row["n"]), "similar": []}
-            self._refuse_superseding_protected(db, actor, fields)
+            self._check_targets(db, actor, fields)
             item = self._apply(db, actor, "create", None, {
                 **blank, **fields, "id": f"{kind[0]}_{secrets.token_hex(5)}", "kind": kind,
                 "origin": self._origin(actor, origin or ("me" if actor.is_me else "ai")),
                 "created_by": actor.token_id, "source_ref": source_ref, "created_at": self.now()})
             own = self._n(db, item["id"])
-            near = [self._load(db, n) for n in self._find(db, title, 10) if n != own]
+            near = [self._load(db, n) for n in self._find(db, actor, title, 10) if n != own]
             similar = [{"id": x["id"], "title": x["title"]} for x in near
                        if x["kind"] == kind and search.looks_similar(title, x["title"])][:3]
             return {"created": True, "item": item, "similar": similar}
@@ -400,17 +440,33 @@ class Store:
             raise Denied("쓰기 권한이 없습니다")
         source = self._origin(actor, origin or ("me" if actor.is_me else "ai"))
         with self.write() as db:
-            n = self._n(db, item_id)
+            n = self._n(db, item_id, actor)
             before = self._load(db, n)
             if version is not None and version != before["version"]:
                 raise Conflict(f"그 사이 다른 곳에서 고쳤습니다. 지금 버전은 {before['version']}입니다. "
                                "get으로 다시 읽고 합쳐서 고쳐 주세요")
             fields = self._clean(before["kind"], change(before))
-            self._refuse_superseding_protected(db, actor, fields)
+            self._check_targets(db, actor, fields)
+            fields = self._keep_secret(db, actor, n, before, fields)
             if before["protected"] and not actor.is_me:
                 return self._propose(db, actor, n, before, fields, source)
             return {"status": "saved", "item": self._apply(
                 db, actor, action, before, self._merge(before, fields, source))}
+
+    def _keep_secret(self, db: sqlite3.Connection, actor: Actor, n: int, before: dict, fields: dict) -> dict:
+        """AI의 수정으로 민감 표시가 풀리거나, 안 보이는 연결이 몰래 지워지지 않게 한다."""
+        if actor.is_me:
+            return fields
+        fields = dict(fields)
+        if before["sensitive"] and fields.get("sensitive") is False:
+            raise Denied("민감 표시는 사용자만 풀 수 있습니다")
+        if "parent" in fields and self._is_sensitive(db, n):
+            fields["sensitive"] = True  # 민감한 페이지 밖으로 옮겨도 표시가 따라간다
+        if "links" in fields:
+            seen = self._links_seen(db, n, actor)
+            unseen = [x for x in before["links"] if x not in seen]
+            fields["links"] = sorted([*fields["links"], *unseen], key=lambda x: (x["to"], x["relation"]))
+        return fields
 
     @staticmethod
     def _merge(before: dict, fields: dict, source: str) -> dict:
@@ -488,6 +544,12 @@ class Store:
             before = self._load(db, self._n(db, item_id))
             return self._apply(db, actor, "protect" if on else "unprotect", before, {**before, "protected": on})
 
+    def set_sensitive(self, item_id: str, on: bool, actor: Actor = ME) -> dict:
+        self._only_me(actor)
+        with self.write() as db:
+            before = self._load(db, self._n(db, item_id))
+            return self._apply(db, actor, "sensitive" if on else "unsensitive", before, {**before, "sensitive": on})
+
     def mark_mine(self, item_id: str, actor: Actor = ME) -> dict:
         """내가 읽고 확인한 항목의 출처를 '나'로 바꾼다."""
         self._only_me(actor)
@@ -514,8 +576,8 @@ class Store:
                 raise NotFound("그 번호의 변경 기록이 없습니다")
             now = self._load(db, row["item_n"])
             old = json.loads(row["before"]) if row["before"] else {**now, "hidden": True}
-            # 보호 표시는 내용이 아니므로 지금 상태를 지킨다
-            keep = {k: now[k] for k in ("version", "updated_at", "protected")}
+            # 보호와 민감 표시는 내용이 아니므로 지금 상태를 지킨다
+            keep = {k: now[k] for k in ("version", "updated_at", "protected", "sensitive")}
             return self._apply(db, actor, "undo", now, {**old, **keep})
 
     def reindex(self) -> int:

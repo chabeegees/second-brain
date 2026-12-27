@@ -22,7 +22,8 @@ class Tokens:
     def __init__(self, store: Store):
         self.store = store
 
-    def issue(self, name: str, scope: str, days: int = 90, force_external: bool = False) -> tuple[str, str]:
+    def issue(self, name: str, scope: str, days: int = 90, force_external: bool = False,
+              can_read_sensitive: bool = False) -> tuple[str, str]:
         if scope not in SCOPES:
             raise Invalid(f"권한은 {', '.join(SCOPES)} 중 하나입니다")
         if not name.strip() or not 1 <= days <= 366:
@@ -30,8 +31,8 @@ class Tokens:
         token, token_id = f"sb_{secrets.token_urlsafe(32)}", f"t_{secrets.token_hex(4)}"
         now = datetime.fromisoformat(self.store.now())
         with self.store.write() as db:
-            db.execute("INSERT INTO tokens(id,name,hash,scope,force_external,created_at,expires_at) "
-                       "VALUES(?,?,?,?,?,?,?)", (token_id, name.strip(), _hash(token), scope, force_external,
+            db.execute("INSERT INTO tokens(id,name,hash,scope,force_external,can_read_sensitive,"
+                       "created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)", (token_id, name.strip(), _hash(token), scope, force_external, can_read_sensitive,
                        now.isoformat(), (now + timedelta(days=days)).isoformat()))
         return token_id, token
 
@@ -52,8 +53,14 @@ class Tokens:
     def list(self) -> list[dict]:
         with self.store.read() as db:
             return [dict(r) for r in db.execute(
-                "SELECT id,name,scope,force_external,expires_at,last_used_at,revoked_at FROM tokens "
+                "SELECT id,name,scope,force_external,can_read_sensitive,expires_at,last_used_at,revoked_at FROM tokens "
                 "ORDER BY created_at")]
+
+    def allow_sensitive(self, token_id: str, on: bool) -> None:
+        with self.store.write() as db:
+            if not db.execute("UPDATE tokens SET can_read_sensitive=? WHERE id=? AND revoked_at IS NULL",
+                              (on, token_id)).rowcount:
+                raise NotFound("쓸 수 있는 토큰 중에 그 id가 없습니다")
 
     def revoke(self, token_id: str) -> None:
         with self.store.write() as db:
@@ -79,11 +86,13 @@ class BrainVerifier(TokenVerifier):
         expires = datetime.fromisoformat(row["expires_at"]).astimezone(UTC)
         return AccessToken(token=token, client_id=row["id"], scopes=GRANTS[row["scope"]],
                            expires_at=int(expires.timestamp()),
-                           claims={"force_external": bool(row["force_external"])})
+                           claims={"force_external": bool(row["force_external"]),
+                                   "can_read_sensitive": bool(row["can_read_sensitive"])})
 
 
 def actor_of(token: AccessToken | None) -> Actor:
     """토큰이 없으면 '나'가 아니라 거절이다. '나'는 CLI에서만 나온다."""
     if token is None:
         raise PermissionError("no token")
-    return Actor(token.client_id, "write" in token.scopes, bool(token.claims.get("force_external", True)))
+    return Actor(token.client_id, "write" in token.scopes, bool(token.claims.get("force_external", True)),
+                 bool(token.claims.get("can_read_sensitive", False)))
