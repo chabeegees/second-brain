@@ -24,6 +24,8 @@ def _parser() -> argparse.ArgumentParser:
     connect = sub.add_parser("connect", help="맥에서 자동 실행을 켜고 폴더를 Claude Code에 연결한다")
     connect.add_argument("folder", type=Path)
     sub.add_parser("disconnect", help="맥의 자동 실행을 끈다")
+    sub.add_parser("calendar", help="캘린더 일정을 읽어 온다 (읽기 전용)").add_argument(
+        "action", choices=("on", "off", "sync"))
 
     token = sub.add_parser("token", help="기기별 토큰").add_subparsers(dest="token_command", required=True)
     new = token.add_parser("create", help="토큰을 발급한다. 원문은 한 번만 보인다")
@@ -87,6 +89,9 @@ def _automation(a: argparse.Namespace) -> bool:
         case "disconnect":
             from .automation import install
             install.uninstall()
+        case "calendar":
+            from .automation import calendar
+            {"on": calendar.turn_on, "off": calendar.turn_off, "sync": calendar.main}[a.action]()
         case _:
             return False
     return True

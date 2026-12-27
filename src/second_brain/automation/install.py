@@ -16,6 +16,7 @@ from ..storage import Store
 from .client import settings_file, write_private
 
 SERVER, SWEEP = "local.second-brain.server", "local.second-brain.sweep"
+CALENDAR = "local.second-brain.calendar"
 MARK = "<!-- second-brain -->"
 RULES = Path(__file__).with_name("ai_rules.md")
 DENY = ["approve", "unprotect", "unsensitive", "mark-mine", "term approve", "token"]
@@ -66,7 +67,7 @@ def merge_settings(old: dict, start: list[str], data_dir: Path) -> dict:
     new = json.loads(json.dumps(old))
     rules = new.setdefault("permissions", {})
     deny = [f"Bash(*second-brain {x}*)" for x in DENY] + [
-        f"Read(/{data_dir}/{x})" for x in ("brain.db", "automation.json", "sweep.json", ".env")]
+        f"Read(/{data_dir}/{x})" for x in ("brain.db", "automation.json", "sweep.json", "calendar.json", ".env")]
     for name, wanted in (("allow", ["mcp__second-brain"]), ("deny", deny)):
         rules[name] = list(dict.fromkeys([*rules.get(name, []), *wanted]))
     hooks = new.setdefault("hooks", {})
@@ -83,6 +84,16 @@ def put_rules(old: str) -> str:
         head, _, tail = old.split(MARK)
         return head + block + tail
     return f"{old.rstrip()}\n\n{block}\n".lstrip()
+
+
+def start_calendar() -> None:
+    program = str(Path(sys.executable).with_name("second-brain"))
+    _agent(CALENDAR, [program, "calendar", "sync"], config.load().data_dir, StartInterval=1800)
+
+
+def stop_calendar() -> None:
+    _run("launchctl", "bootout", f"gui/{os.getuid()}/{CALENDAR}", check=False)
+    (Path.home() / "Library/LaunchAgents" / f"{CALENDAR}.plist").unlink(missing_ok=True)
 
 
 def install(folder: Path) -> None:
@@ -103,7 +114,7 @@ def install(folder: Path) -> None:
             tokens.revoke(row["id"])
     issued = {k: tokens.issue(name, scope)[1] for k, (name, scope) in names.items()}
     folders = list(dict.fromkeys([*old.get("folders", []), str(folder)]))
-    write_private(settings_file(), {"url": url, "model": old.get("model", "haiku"),
+    write_private(settings_file(), {**old, "url": url, "model": old.get("model", "haiku"),
                                     "idle_minutes": old.get("idle_minutes", 30), "folders": folders,
                                     "read_token": issued["read_token"], "write_token": issued["write_token"]})
 
@@ -117,6 +128,9 @@ def install(folder: Path) -> None:
     else:
         raise BrainError("서버가 켜지지 않았습니다. 데이터 폴더의 logs/server.log를 확인해 주세요")
     _agent(SWEEP, [program, "sweep"], data_dir, StartInterval=1800)
+
+    if old.get("calendar_url"):
+        start_calendar()
 
     for place in folders:  # 토큰을 새로 냈으므로 연결된 폴더를 모두 바꾼다
         where = Path(place)
@@ -138,7 +152,7 @@ def install(folder: Path) -> None:
 
 def uninstall() -> None:
     """자동 실행만 끈다. 메모와 설정 파일은 그대로 둔다."""
-    for label in (SWEEP, SERVER):
+    for label in (CALENDAR, SWEEP, SERVER):
         _run("launchctl", "bootout", f"gui/{os.getuid()}/{label}", check=False)
         (Path.home() / "Library/LaunchAgents" / f"{label}.plist").unlink(missing_ok=True)
     print("서버와 자동 정리를 껐습니다. 메모는 그대로 있습니다")

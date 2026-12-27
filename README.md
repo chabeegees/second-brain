@@ -31,6 +31,7 @@ AI 앱 → /mcp → 토큰 확인 → MCP 도구 → 저장/검색 → SQLite
 just setup
 uv run second-brain connect <폴더>   # macOS: 서버를 켜고 그 폴더를 Claude Code에 연결
 uv run second-brain view             # 저장된 내용을 브라우저로 보기
+uv run second-brain calendar on      # 구글 캘린더의 앞으로 2주 일정을 읽기 전용으로 연결
 ```
 
 연결하면 세션을 시작할 때 이전 기억을 알려주고, 끝난 대화를 요약해 저장합니다.

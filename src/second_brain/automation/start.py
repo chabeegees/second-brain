@@ -5,12 +5,14 @@ from collections.abc import Callable
 from ..models import BrainError
 from ..tools import NOTICE
 
-FIRST_PAGES = ("지도", "지금의 나", "판단 기준")
+FIRST_PAGES = ("지도", "지금의 나", "판단 기준", "캘린더")
 MAX_CHARS = 9_000  # 훅 출력은 10,000자까지만 그대로 들어간다
 
 
-def briefing(call: Callable) -> str:
+def briefing(call: Callable, warning: str = "") -> str:
     parts = [f"[개인 메모리 서버]\n{NOTICE}", "## 오늘\n" + call("today").split("\n", 1)[-1]]
+    if warning:
+        parts.append(warning)
     for kind in FIRST_PAGES:
         for found in call("list", type=kind, limit=1)["items"]:
             item = call("get", id=found["id"])["item"]
@@ -25,9 +27,10 @@ def briefing(call: Callable) -> str:
 
 def main() -> None:
     """실패해도 세션 시작을 막지 않는다."""
+    from .calendar import stale_note
     from .client import Client, load
     try:
         settings = load()
-        print(briefing(Client(settings["url"], settings["read_token"], timeout=3)))
+        print(briefing(Client(settings["url"], settings["read_token"], timeout=3), stale_note()))
     except (BrainError, OSError, ValueError, KeyError):
         print("[개인 메모리 서버] 지금 연결되지 않는다. 기억을 못 읽었다고 사용자에게 짧게 알려라.")
