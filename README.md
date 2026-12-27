@@ -29,10 +29,12 @@ AI 앱 → /mcp → 토큰 확인 → MCP 도구 → 저장/검색 → SQLite
 
 ```bash
 just setup
-just run
+uv run second-brain connect <폴더>   # macOS: 서버를 켜고 그 폴더를 Claude Code에 연결
+uv run second-brain view             # 저장된 내용을 브라우저로 보기
 ```
 
-명령 목록은 `uv run second-brain --help`로 볼 수 있습니다.
+연결하면 세션을 시작할 때 이전 기억을 알려주고, 끝난 대화를 요약해 저장합니다.
+요약에는 Claude 구독 사용량을 씁니다. 나머지 명령은 `uv run second-brain --help`로 볼 수 있습니다.
 
 ## 검색 성능
 
