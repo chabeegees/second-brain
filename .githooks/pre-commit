@@ -1,0 +1,3 @@
+#!/bin/sh
+command -v gitleaks >/dev/null || { echo "gitleaks가 없어서 커밋을 막았습니다: brew install gitleaks"; exit 1; }
+exec gitleaks git --pre-commit --staged --redact --no-banner

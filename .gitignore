@@ -1,0 +1,29 @@
+# 비공개 자료 (원본은 레포 밖에 둔다)
+PROMPT*.md
+DESIGN.md
+AGENTS.md
+CLAUDE.md
+private/
+*.zip
+*.tsv
+*.csv
+
+# 비밀값과 실제 데이터
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite*
+*.age
+*.key
+*.pem
+
+# 로컬 파일
+.DS_Store
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.claude/
