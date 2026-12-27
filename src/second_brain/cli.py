@@ -17,6 +17,12 @@ def _parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("serve", help="서버를 켠다")
 
+    sub.add_parser("session-start", help="세션을 시작할 때 AI에게 줄 내용 (훅이 부른다)")
+    sub.add_parser("sweep", help="조용해진 세션을 정리해 저장한다")
+    connect = sub.add_parser("connect", help="맥에서 자동 실행을 켜고 폴더를 Claude Code에 연결한다")
+    connect.add_argument("folder", type=Path)
+    sub.add_parser("disconnect", help="맥의 자동 실행을 끈다")
+
     token = sub.add_parser("token", help="기기별 토큰").add_subparsers(dest="token_command", required=True)
     new = token.add_parser("create", help="토큰을 발급한다. 원문은 한 번만 보인다")
     new.add_argument("name")
@@ -65,7 +71,28 @@ def _show(value: object) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2))
 
 
+def _automation(a: argparse.Namespace) -> bool:
+    match a.command:
+        case "session-start":
+            from .automation import start
+            start.main()
+        case "sweep":
+            from .automation import sweep
+            sweep.main()
+        case "connect":
+            from .automation import install
+            install.install(a.folder)
+        case "disconnect":
+            from .automation import install
+            install.uninstall()
+        case _:
+            return False
+    return True
+
+
 def _run(a: argparse.Namespace) -> None:
+    if _automation(a):
+        return None
     settings = config.load()
     if a.command == "restore":
         return _show(backup.restore(settings, a.file, a.key))
